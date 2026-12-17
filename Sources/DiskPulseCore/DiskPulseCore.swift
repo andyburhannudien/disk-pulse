@@ -293,14 +293,22 @@ public class DiskPulseScanner {
         let isSSD = plist["SolidState"] as? Bool ?? false
         let isInternal = plist["Internal"] as? Bool ?? false
         let sizeBytes = int64Value(plist["TotalSize"]) ?? int64Value(plist["Size"]) ?? 0
-        let smartStatus = plist["SMARTStatus"] as? String ?? "Unknown"
+        var smartStatus = plist["SMARTStatus"] as? String ?? "Unknown"
 
         var nvmeMetrics: NVMeSMARTMetrics? = nil
+        var ataThresholdExceeded = false
         if let smartDict = plist["SMARTDeviceSpecificKeysMayVaryNotGuaranteed"] as? [String: Any] {
             nvmeMetrics = metrics(from: smartDict)
         }
-        if nvmeMetrics == nil && smartStatus.lowercased() != "not supported" {
-            nvmeMetrics = metricsFromATASMART(identifier: devId)
+        if nvmeMetrics == nil {
+            let ata = metricsFromATASMART(identifier: devId)
+            if let ataMetrics = ata.metrics {
+                nvmeMetrics = ataMetrics
+                ataThresholdExceeded = ata.thresholdExceeded
+                if smartStatus.lowercased() == "not supported" || smartStatus.lowercased() == "unknown" {
+                    smartStatus = ataThresholdExceeded ? "Failing" : "Verified"
+                }
+            }
         }
         if nvmeMetrics == nil && smartStatus.lowercased() != "not supported" {
             nvmeMetrics = metricsFromSmartctl(identifier: devId)
@@ -388,12 +396,12 @@ public class DiskPulseScanner {
         }
     }
 
-    private static func metricsFromATASMART(identifier: String) -> NVMeSMARTMetrics? {
+    private static func metricsFromATASMART(identifier: String) -> (metrics: NVMeSMARTMetrics?, thresholdExceeded: Bool) {
         let result = identifier.withCString { cStr in
             diskpulse_read_ata_smart(cStr)
         }
         guard result.found, result.smart_capable, result.attribute_count > 0 else {
-            return nil
+            return (nil, false)
         }
 
         let tupleMirror = Mirror(reflecting: result.attributes)
@@ -411,7 +419,7 @@ public class DiskPulseScanner {
             }
         }
 
-        return metrics(fromATAAttributes: attrs, thresholdExceeded: result.threshold_exceeded)
+        return (metrics(fromATAAttributes: attrs, thresholdExceeded: result.threshold_exceeded), result.threshold_exceeded)
     }
 
     /// Maps standard ATA S.M.A.R.T. attributes (from SATA SSDs) into `NVMeSMARTMetrics`.

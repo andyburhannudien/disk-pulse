@@ -92,16 +92,20 @@ DiskPulseATASMARTResult diskpulse_read_ata_smart(const char *bsd_name) {
                     (*plugIn)->Release(plugIn);
 
                     if (hr == S_OK && smart) {
-                        (*smart)->SMARTEnableDisableOperations(smart, true);
+                        ATASMARTData data;
+                        memset(&data, 0, sizeof(data));
+                        IOReturn read_ret = (*smart)->SMARTReadData(smart, &data);
+                        if (read_ret != kIOReturnSuccess) {
+                            (*smart)->SMARTEnableDisableOperations(smart, true);
+                            read_ret = (*smart)->SMARTReadData(smart, &data);
+                        }
 
                         Boolean exceeded = false;
                         if ((*smart)->SMARTReturnStatus(smart, &exceeded) == kIOReturnSuccess) {
                             result.threshold_exceeded = (exceeded != 0);
                         }
 
-                        ATASMARTData data;
-                        memset(&data, 0, sizeof(data));
-                        if ((*smart)->SMARTReadData(smart, &data) == kIOReturnSuccess) {
+                        if (read_ret == kIOReturnSuccess) {
                             int count = 0;
                             for (int i = 0; i < 30; i++) {
                                 const uint8_t *entry = &data.vendorSpecific1[2 + i * 12];
@@ -140,3 +144,4 @@ DiskPulseATASMARTResult diskpulse_read_ata_smart(const char *bsd_name) {
     IOObjectRelease(iter);
     return result;
 }
+

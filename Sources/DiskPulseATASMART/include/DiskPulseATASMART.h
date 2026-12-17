@@ -32,3 +32,4 @@ DiskPulseATASMARTResult diskpulse_read_ata_smart(const char *bsd_name);
 #endif
 
 #endif
+
