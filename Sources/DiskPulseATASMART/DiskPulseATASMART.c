@@ -6,6 +6,7 @@
 #include <IOKit/storage/IOMedia.h>
 #include <IOKit/storage/ata/ATASMARTLib.h>
 #include <string.h>
+#include <unistd.h>
 
 static bool service_owns_bsd_name(io_registry_entry_t service, const char *target_bsd) {
     io_iterator_t iter = 0;
@@ -81,6 +82,16 @@ DiskPulseATASMARTResult diskpulse_read_ata_smart(const char *bsd_name) {
                     &plugIn,
                     &score
                 );
+                if (kr != kIOReturnSuccess && !plugIn) {
+                    usleep(50000);
+                    kr = IOCreatePlugInInterfaceForService(
+                        service,
+                        kIOATASMARTUserClientTypeID,
+                        kIOCFPlugInInterfaceID,
+                        &plugIn,
+                        &score
+                    );
+                }
 
                 if (kr == kIOReturnSuccess && plugIn) {
                     IOATASMARTInterface **smart = NULL;
@@ -89,7 +100,6 @@ DiskPulseATASMARTResult diskpulse_read_ata_smart(const char *bsd_name) {
                         CFUUIDGetUUIDBytes(kIOATASMARTInterfaceID),
                         (LPVOID *)&smart
                     );
-                    (*plugIn)->Release(plugIn);
 
                     if (hr == S_OK && smart) {
                         ATASMARTData data;
@@ -132,6 +142,7 @@ DiskPulseATASMARTResult diskpulse_read_ata_smart(const char *bsd_name) {
 
                         (*smart)->Release(smart);
                     }
+                    IODestroyPlugInInterface(plugIn);
                 }
             }
 

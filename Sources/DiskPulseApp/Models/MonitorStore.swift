@@ -117,26 +117,49 @@ final class MonitorStore: ObservableObject {
             return
         }
 
+        let merged = scanned.map { report -> DiskReport in
+            guard report.nvmeMetrics == nil else { return report }
+            let previous = previousReports[report.id]
+                ?? previousReports.values.first(where: {
+                    $0.mediaName == report.mediaName && $0.totalSizeBytes == report.totalSizeBytes && $0.nvmeMetrics != nil
+                })
+            guard let prev = previous, let prevMetrics = prev.nvmeMetrics else {
+                return report
+            }
+            return DiskReport(
+                deviceIdentifier: report.deviceIdentifier,
+                deviceNode: report.deviceNode,
+                mediaName: report.mediaName,
+                protocolType: report.protocolType,
+                isSolidState: report.isSolidState,
+                isInternal: report.isInternal,
+                totalSizeBytes: report.totalSizeBytes,
+                totalSizeFormatted: report.totalSizeFormatted,
+                smartStatus: prev.smartStatus,
+                nvmeMetrics: prevMetrics
+            )
+        }
+
         let now = Date()
-        reports = scanned
+        reports = merged
         lastUpdated = now
         lastError = nil
-        scanCacheStore.save(scanned, at: now)
+        scanCacheStore.save(merged, at: now)
 
         historyStore.persistenceEnabled = settings.keepHistory
-        for report in scanned where report.nvmeMetrics != nil {
+        for report in merged where report.nvmeMetrics != nil {
             history[report.id] = historyStore.record(report, at: now)
         }
 
-        if let id = selectedDiskID, !scanned.contains(where: { $0.id == id }) {
+        if let id = selectedDiskID, !merged.contains(where: { $0.id == id }) {
             selectedDiskID = nil
         }
         if selectedDiskID == nil {
             selectedDiskID = primaryReport?.id
         }
 
-        notifications.evaluate(reports: scanned, previous: previousReports, settings: settings)
-        previousReports = Dictionary(scanned.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        notifications.evaluate(reports: merged, previous: previousReports, settings: settings)
+        previousReports = Dictionary(merged.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         onUpdate?()
     }
 }
