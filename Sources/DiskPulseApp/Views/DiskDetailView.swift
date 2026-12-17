@@ -25,12 +25,8 @@ struct DiskDetailView: View {
                     advice(metrics)
                     rawData
                 } else {
-                    EmptyStateView(
-                        icon: "externaldrive.badge.questionmark",
-                        title: "S.M.A.R.T. details unavailable",
-                        message: "NVMe metrics are only available for whole internal disks. Select the parent disk (for example disk0) rather than a partition."
-                    )
-                    .padding(.vertical, 30)
+                    basicHealthSection
+                    rawData
                 }
             }
             .padding(20)
@@ -61,8 +57,38 @@ struct DiskDetailView: View {
 
             Spacer()
 
-            if let metrics = report.nvmeMetrics {
-                GradeBadge(grade: metrics.healthGrade)
+            if let grade = report.effectiveGrade {
+                GradeBadge(grade: grade)
+            }
+        }
+    }
+
+    private var basicHealthSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionCard("Drive Health & S.M.A.R.T. Status") {
+                VStack(alignment: .leading, spacing: 7) {
+                    InfoRow(
+                        label: "SMART status",
+                        value: report.smartStatus,
+                        valueColor: HealthPalette.color(for: report)
+                    )
+                    InfoRow(label: "Protocol / Bus", value: report.protocolType)
+                    InfoRow(label: "Location", value: report.isInternal ? "Internal" : "External")
+                    InfoRow(label: "Media type", value: report.isSolidState ? "Solid State Drive (SSD)" : "Storage Media")
+                    InfoRow(label: "Capacity", value: report.totalSizeFormatted)
+                    InfoRow(label: "Last updated", value: Formatters.relative(lastUpdated))
+                }
+            }
+
+            SectionCard("Telemetry Note") {
+                Text(
+                    report.basicHealthStatus == .unsupported
+                        ? "This \(report.protocolType) device does not support S.M.A.R.T. health reporting."
+                        : "macOS diskutil reports SMART status (\(report.smartStatus)) for \(report.protocolType) drives, but only exposes detailed wear/TBW counters for NVMe (PCI-Express) drives. Install smartmontools (`smartctl`) if you want extended ATA/SATA counters."
+                )
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

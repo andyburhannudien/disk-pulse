@@ -27,6 +27,10 @@ struct PopoverView: View {
         if let report = store.selectedReport {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if store.reports.count > 1 {
+                        diskPicker
+                    }
+
                     header(report)
 
                     if let metrics = report.nvmeMetrics {
@@ -34,11 +38,7 @@ struct PopoverView: View {
                         metricsGrid(metrics)
                         chartSection(report)
                     } else {
-                        EmptyStateView(
-                            icon: "externaldrive.badge.questionmark",
-                            title: "S.M.A.R.T. details unavailable",
-                            message: "NVMe metrics can only be read from a whole physical disk such as disk0."
-                        )
+                        basicHealthCard(report)
                     }
 
                     if !AppEnvironment.isBundled {
@@ -88,8 +88,49 @@ struct PopoverView: View {
 
             Spacer(minLength: 6)
 
-            if let metrics = report.nvmeMetrics {
-                GradeBadge(grade: metrics.healthGrade)
+            if let grade = report.effectiveGrade {
+                GradeBadge(grade: grade)
+            }
+        }
+    }
+
+    private var diskPicker: some View {
+        Picker("Storage", selection: Binding(
+            get: { store.selectedDiskID ?? store.primaryReport?.id ?? "" },
+            set: { newValue in
+                store.selectedDiskID = newValue
+                store.settings.preferredDiskID = newValue
+            }
+        )) {
+            ForEach(store.reports) { disk in
+                Text("\(disk.deviceIdentifier) · \(disk.mediaName) (\(disk.healthSummaryLabel))")
+                    .tag(disk.id)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+    }
+
+    private func basicHealthCard(_ report: DiskReport) -> some View {
+        SectionCard("Drive Health") {
+            VStack(alignment: .leading, spacing: 6) {
+                InfoRow(
+                    label: "SMART Status",
+                    value: report.smartStatus,
+                    valueColor: HealthPalette.color(for: report)
+                )
+                InfoRow(label: "Protocol", value: report.protocolType)
+                InfoRow(label: "Location", value: report.isInternal ? "Internal" : "External")
+                InfoRow(label: "Capacity", value: report.totalSizeFormatted)
+                Text(
+                    report.basicHealthStatus == .unsupported
+                        ? "This \(report.protocolType) device does not support S.M.A.R.T. telemetry."
+                        : "Detailed wear/TBW counters are only exposed by macOS for NVMe drives."
+                )
+                .font(.system(size: 10))
+                .foregroundColor(.secondary)
+                .padding(.top, 2)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

@@ -59,8 +59,15 @@ func printDiskReport(_ report: DiskReport) {
     print("  \(Ansi.bold)SMART Driver Status:\(Ansi.reset) \(report.smartStatus.uppercased() == "VERIFIED" ? "\(Ansi.green)● VERIFIED\(Ansi.reset)" : report.smartStatus)")
     
     guard let m = report.nvmeMetrics else {
-        print("\n  \(Ansi.yellow)Notice:\(Ansi.reset) Detailed NVMe S.M.A.R.T. metrics are not available for this partition/drive.")
-        print("  \(Ansi.dim)Tip: Run diskpulse against the physical whole disk (e.g. diskpulse --disk disk0).\(Ansi.reset)\n")
+        switch report.basicHealthStatus {
+        case .verified:
+            print("\n  \(Ansi.green)Status:\(Ansi.reset) Basic S.M.A.R.T. check passed (\(report.smartStatus)) for this \(report.protocolType) drive.")
+            print("  \(Ansi.dim)Note: macOS diskutil only exposes extended wear/TBW counters for NVMe drives.\(Ansi.reset)\n")
+        case .failing:
+            print("\n  \(Ansi.red)CRITICAL:\(Ansi.reset) S.M.A.R.T. driver reports failing status (\(report.smartStatus)). Back up immediately.\n")
+        case .unsupported, .unknown:
+            print("\n  \(Ansi.yellow)Notice:\(Ansi.reset) S.M.A.R.T. telemetry is not supported for this \(report.protocolType) device (\(report.smartStatus)).\n")
+        }
         return
     }
     

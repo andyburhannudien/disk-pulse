@@ -62,11 +62,10 @@ struct DiskSidebarView: View {
 
             Spacer(minLength: 2)
 
-            if report.isNVMe {
-                Circle()
-                    .fill(HealthPalette.color(for: report))
-                    .frame(width: 7, height: 7)
-            }
+            Circle()
+                .fill(HealthPalette.color(for: report))
+                .frame(width: 7, height: 7)
+                .help(report.healthSummaryLabel)
         }
         .padding(.vertical, 3)
     }

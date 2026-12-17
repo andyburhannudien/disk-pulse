@@ -136,6 +136,24 @@ private func testDiskReportIdentity() {
 
     checkEqual(report.id, "disk0", "DiskReport.id")
     checkEqual(report.isNVMe, false, "DiskReport.isNVMe")
+    checkEqual(report.basicHealthStatus, .verified, "Verified SATA status")
+    checkEqual(report.effectiveGrade, .good, "Verified SATA effectiveGrade")
+    checkEqual(report.healthSummaryLabel, "Verified", "Verified SATA healthSummaryLabel")
+
+    let unsupported = DiskReport(
+        deviceIdentifier: "disk4",
+        deviceNode: "/dev/disk4",
+        mediaName: "Built In SDXC Reader",
+        protocolType: "Secure Digital",
+        isSolidState: false,
+        isInternal: true,
+        totalSizeBytes: 126_437_294_080,
+        totalSizeFormatted: "126.4 GB",
+        smartStatus: "Not Supported",
+        nvmeMetrics: nil
+    )
+    checkEqual(unsupported.basicHealthStatus, .unsupported, "Unsupported SDXC status")
+    checkEqual(unsupported.effectiveGrade, nil, "Unsupported SDXC effectiveGrade")
 }
 
 testKnownValues()

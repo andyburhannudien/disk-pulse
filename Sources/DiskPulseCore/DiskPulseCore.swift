@@ -137,6 +137,13 @@ public enum HealthGrade: String, Codable, Sendable, CaseIterable {
     }
 }
 
+public enum BasicHealthStatus: String, Codable, Sendable {
+    case verified = "VERIFIED"
+    case failing = "FAILING"
+    case unsupported = "UNSUPPORTED"
+    case unknown = "UNKNOWN"
+}
+
 public struct DiskReport: Codable, Identifiable, Sendable {
     public let deviceIdentifier: String
     public let deviceNode: String
@@ -153,6 +160,39 @@ public struct DiskReport: Codable, Identifiable, Sendable {
 
     public var isNVMe: Bool {
         return nvmeMetrics != nil
+    }
+
+    public var basicHealthStatus: BasicHealthStatus {
+        let normalized = smartStatus.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized == "verified" {
+            return .verified
+        } else if normalized.contains("fail") {
+            return .failing
+        } else if normalized.contains("not supported") {
+            return .unsupported
+        }
+        return .unknown
+    }
+
+    public var effectiveGrade: HealthGrade? {
+        if let metrics = nvmeMetrics {
+            return metrics.healthGrade
+        }
+        switch basicHealthStatus {
+        case .verified:
+            return .good
+        case .failing:
+            return .critical
+        case .unsupported, .unknown:
+            return nil
+        }
+    }
+
+    public var healthSummaryLabel: String {
+        if let metrics = nvmeMetrics {
+            return "\(metrics.healthPercentage)%"
+        }
+        return smartStatus
     }
 
     public init(
@@ -213,6 +253,9 @@ public class DiskPulseScanner {
         return reports.sorted { lhs, rhs in
             if lhs.isInternal != rhs.isInternal { return lhs.isInternal }
             if lhs.isNVMe != rhs.isNVMe { return lhs.isNVMe }
+            if (lhs.effectiveGrade != nil) != (rhs.effectiveGrade != nil) {
+                return lhs.effectiveGrade != nil
+            }
             return lhs.deviceIdentifier.localizedStandardCompare(rhs.deviceIdentifier) == .orderedAscending
         }
     }
@@ -254,6 +297,9 @@ public class DiskPulseScanner {
         var nvmeMetrics: NVMeSMARTMetrics? = nil
         if let smartDict = plist["SMARTDeviceSpecificKeysMayVaryNotGuaranteed"] as? [String: Any] {
             nvmeMetrics = metrics(from: smartDict)
+        }
+        if nvmeMetrics == nil && smartStatus.lowercased() != "not supported" {
+            nvmeMetrics = metricsFromSmartctl(identifier: devId)
         }
 
         let sizeGB = Double(sizeBytes) / 1_000_000_000.0
@@ -321,6 +367,114 @@ public class DiskPulseScanner {
             numErrorInfoEntries: uint64Value(smartDictionary["NUM_ERROR_INFO_LOG_ENTRIES_0"]),
             dataUnitsWrittenTotal: writtenTotal,
             dataUnitsReadTotal: readTotal
+        )
+    }
+
+    private static func metricsFromSmartctl(identifier: String) -> NVMeSMARTMetrics? {
+        let candidates = ["/opt/homebrew/bin/smartctl", "/usr/local/bin/smartctl", "/usr/bin/smartctl"]
+        guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            return nil
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["-a", "-j", "/dev/\(identifier)"]
+        process.standardError = FileHandle.nullDevice
+
+        let pipe = Pipe()
+        process.standardOutput = pipe
+
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return nil
+            }
+            return parseSmartctlJSON(json)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func parseSmartctlJSON(_ json: [String: Any]) -> NVMeSMARTMetrics? {
+        if let nvmeLog = json["nvme_smart_health_information_log"] as? [String: Any] {
+            let spare = intValue(nvmeLog["available_spare"]) ?? 100
+            let spareThreshold = intValue(nvmeLog["available_spare_threshold"]) ?? 0
+            let percentageUsed = intValue(nvmeLog["percentage_used"]) ?? 0
+            let tempC = Double(intValue(nvmeLog["temperature"]) ?? 25)
+            let tempK = Int(round(tempC + 273.15))
+            let tempF = (tempC * 9.0 / 5.0) + 32.0
+            let writtenUnits = uint64Value(nvmeLog["data_units_written"])
+            let readUnits = uint64Value(nvmeLog["data_units_read"])
+
+            return NVMeSMARTMetrics(
+                availableSpare: spare,
+                availableSpareThreshold: spareThreshold,
+                percentageUsed: percentageUsed,
+                temperatureKelvin: tempK,
+                temperatureCelsius: tempC,
+                temperatureFahrenheit: tempF,
+                dataUnitsWrittenRaw: writtenUnits,
+                dataUnitsReadRaw: readUnits,
+                tbw: Double(writtenUnits) * dataUnitBytes / 1_000_000_000_000.0,
+                tbr: Double(readUnits) * dataUnitBytes / 1_000_000_000_000.0,
+                hostReadCommands: uint64Value(nvmeLog["host_reads"]),
+                hostWriteCommands: uint64Value(nvmeLog["host_writes"]),
+                controllerBusyTimeMinutes: uint64Value(nvmeLog["controller_busy_time"]),
+                powerCycles: uint64Value(nvmeLog["power_cycles"]),
+                powerOnHours: uint64Value(nvmeLog["power_on_hours"]),
+                unsafeShutdowns: uint64Value(nvmeLog["unsafe_shutdowns"]),
+                mediaErrors: uint64Value(nvmeLog["media_errors"]),
+                numErrorInfoEntries: uint64Value(nvmeLog["num_err_log_entries"]),
+                dataUnitsWrittenTotal: Double(writtenUnits),
+                dataUnitsReadTotal: Double(readUnits)
+            )
+        }
+
+        let tempDict = json["temperature"] as? [String: Any]
+        let powerOnDict = json["power_on_time"] as? [String: Any]
+        let powerCycleCount = uint64Value(json["power_cycle_count"])
+        guard tempDict != nil || powerOnDict != nil else { return nil }
+
+        let tempC = Double(intValue(tempDict?["current"]) ?? 30)
+        let tempK = Int(round(tempC + 273.15))
+        let tempF = (tempC * 9.0 / 5.0) + 32.0
+        let powerOnHours = uint64Value(powerOnDict?["hours"])
+
+        var percentageUsed = 0
+        if let ataTable = (json["ata_smart_attributes"] as? [String: Any])?["table"] as? [[String: Any]] {
+            for attr in ataTable {
+                let id = intValue(attr["id"])
+                let name = (attr["name"] as? String ?? "").lowercased()
+                if id == 231 || id == 233 || name.contains("wear") || name.contains("ssd_life_left") {
+                    if let val = intValue(attr["value"]), val >= 0, val <= 100 {
+                        percentageUsed = name.contains("used") ? val : max(0, 100 - val)
+                        break
+                    }
+                }
+            }
+        }
+
+        return NVMeSMARTMetrics(
+            availableSpare: 100,
+            availableSpareThreshold: 0,
+            percentageUsed: percentageUsed,
+            temperatureKelvin: tempK,
+            temperatureCelsius: tempC,
+            temperatureFahrenheit: tempF,
+            dataUnitsWrittenRaw: 0,
+            dataUnitsReadRaw: 0,
+            tbw: 0,
+            tbr: 0,
+            hostReadCommands: 0,
+            hostWriteCommands: 0,
+            controllerBusyTimeMinutes: 0,
+            powerCycles: powerCycleCount,
+            powerOnHours: powerOnHours,
+            unsafeShutdowns: 0,
+            mediaErrors: 0,
+            numErrorInfoEntries: 0
         )
     }
 

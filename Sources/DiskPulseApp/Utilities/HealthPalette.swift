@@ -16,8 +16,8 @@ enum HealthPalette {
     }
 
     static func color(for report: DiskReport) -> Color {
-        guard let metrics = report.nvmeMetrics else { return .gray }
-        return color(for: metrics.healthGrade)
+        guard let grade = report.effectiveGrade else { return .gray }
+        return color(for: grade)
     }
 
     static func color(forHealth percentage: Int) -> Color {

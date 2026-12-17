@@ -1,3 +1,16 @@
+# DiskPulse 1.1.1
+
+Released 2026-12-17
+
+## What's New
+
+- **Multi-storage health detection**: Added `BasicHealthStatus` (`VERIFIED`, `FAILING`, `UNSUPPORTED`, `UNKNOWN`) and `effectiveGrade` so non-NVMe drives (such as SATA SSDs) surface their S.M.A.R.T. health status across the sidebar, detail view, popover, and CLI.
+- **Optional `smartctl` fallback**: Automatically reads extended SMART counters via `smartctl -a -j` when `smartmontools` is installed and `diskutil` does not expose NVMe keys.
+- **Popover storage switcher**: Added a storage selector in the menu bar popover when multiple physical disks are connected.
+- **Improved non-NVMe views**: Replaced misleading partition notices with accurate protocol, location, and S.M.A.R.T. status details in both the app and `diskpulse --all`.
+
+---
+
 # DiskPulse 1.1.0
 
 Released 2026-10-21
