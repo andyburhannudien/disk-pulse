@@ -1,3 +1,4 @@
+import DiskPulseATASMART
 import Foundation
 import os
 
@@ -299,6 +300,9 @@ public class DiskPulseScanner {
             nvmeMetrics = metrics(from: smartDict)
         }
         if nvmeMetrics == nil && smartStatus.lowercased() != "not supported" {
+            nvmeMetrics = metricsFromATASMART(identifier: devId)
+        }
+        if nvmeMetrics == nil && smartStatus.lowercased() != "not supported" {
             nvmeMetrics = metricsFromSmartctl(identifier: devId)
         }
 
@@ -367,6 +371,185 @@ public class DiskPulseScanner {
             numErrorInfoEntries: uint64Value(smartDictionary["NUM_ERROR_INFO_LOG_ENTRIES_0"]),
             dataUnitsWrittenTotal: writtenTotal,
             dataUnitsReadTotal: readTotal
+        )
+    }
+
+    public struct ATAAttribute: Sendable {
+        public let id: UInt8
+        public let currentValue: UInt8
+        public let worstValue: UInt8
+        public let rawValue: UInt64
+
+        public init(id: UInt8, currentValue: UInt8, worstValue: UInt8, rawValue: UInt64) {
+            self.id = id
+            self.currentValue = currentValue
+            self.worstValue = worstValue
+            self.rawValue = rawValue
+        }
+    }
+
+    private static func metricsFromATASMART(identifier: String) -> NVMeSMARTMetrics? {
+        let result = identifier.withCString { cStr in
+            diskpulse_read_ata_smart(cStr)
+        }
+        guard result.found, result.smart_capable, result.attribute_count > 0 else {
+            return nil
+        }
+
+        let tupleMirror = Mirror(reflecting: result.attributes)
+        var attrs: [ATAAttribute] = []
+        attrs.reserveCapacity(Int(result.attribute_count))
+        for (index, child) in tupleMirror.children.enumerated() {
+            if index >= Int(result.attribute_count) { break }
+            if let a = child.value as? DiskPulseATAAttribute {
+                attrs.append(ATAAttribute(
+                    id: a.attribute_id,
+                    currentValue: a.current_value,
+                    worstValue: a.worst_value,
+                    rawValue: a.raw_value
+                ))
+            }
+        }
+
+        return metrics(fromATAAttributes: attrs, thresholdExceeded: result.threshold_exceeded)
+    }
+
+    /// Maps standard ATA S.M.A.R.T. attributes (from SATA SSDs) into `NVMeSMARTMetrics`.
+    public static func metrics(fromATAAttributes attributes: [ATAAttribute], thresholdExceeded: Bool = false) -> NVMeSMARTMetrics? {
+        guard !attributes.isEmpty else { return nil }
+        let byID = Dictionary(attributes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        // Remaining life / health % (prioritize standard SSD wear attributes)
+        let remainingHealth: Int
+        if let a231 = byID[231], a231.currentValue <= 100 {
+            // SSD Life Left (Kingston / SandForce / Crucial)
+            remainingHealth = Int(a231.currentValue)
+        } else if let a169 = byID[169], a169.currentValue <= 100 {
+            // Remaining Life Left (SK hynix / Phison)
+            remainingHealth = Int(a169.currentValue)
+        } else if let a201 = byID[201], a201.currentValue <= 100 {
+            // Percent Lifetime Remaining (SanDisk / WD)
+            remainingHealth = Int(a201.currentValue)
+        } else if let a202 = byID[202], a202.currentValue <= 100 {
+            // Percentage of Lifetime Used / Remaining (Crucial / Micron)
+            remainingHealth = Int(a202.currentValue)
+        } else if let a177 = byID[177], a177.currentValue <= 100 {
+            // Wear Leveling Count (Samsung / SK hynix)
+            remainingHealth = Int(a177.currentValue)
+        } else if let a233 = byID[233], a233.currentValue <= 100 {
+            // Media Wearout Indicator (Intel / Micron)
+            remainingHealth = Int(a233.currentValue)
+        } else if let a173 = byID[173], a173.currentValue <= 100 {
+            // Average Block Erase Count normalized value (SanDisk)
+            remainingHealth = Int(a173.currentValue)
+        } else {
+            remainingHealth = 100
+        }
+
+        let percentageUsed = max(0, min(100, 100 - remainingHealth))
+
+        // Spare reserve
+        let spare: Int
+        if thresholdExceeded {
+            spare = 0
+        } else if let a232 = byID[232], a232.currentValue <= 100 {
+            spare = Int(a232.currentValue)
+        } else if let a180 = byID[180], a180.currentValue <= 100 {
+            spare = Int(a180.currentValue)
+        } else {
+            spare = 100
+        }
+        let spareThreshold = thresholdExceeded ? 10 : 0
+
+        // Temperature (ID 194 Temperature_Celsius or ID 190 Airflow_Temperature_Cel)
+        let tempC: Double
+        if let tempAttr = byID[194] ?? byID[190] {
+            let lowByte = Int(tempAttr.rawValue & 0xFF)
+            if lowByte > 0 && lowByte < 110 {
+                tempC = Double(lowByte)
+            } else if tempAttr.currentValue > 0 && tempAttr.currentValue < 110 {
+                tempC = Double(tempAttr.currentValue)
+            } else {
+                tempC = 30.0
+            }
+        } else {
+            tempC = 30.0
+        }
+        let tempK = Int(round(tempC + 273.15))
+        let tempF = (tempC * 9.0 / 5.0) + 32.0
+
+        // Operational counters
+        let powerOnHours = (byID[9]?.rawValue ?? 0) & 0xFFFF_FFFF
+        let powerCycles = (byID[12]?.rawValue ?? 0) & 0xFFFF_FFFF
+        let unsafeShutdowns = ((byID[174] ?? byID[192])?.rawValue ?? 0) & 0xFFFF_FFFF
+
+        // Errors: Reallocated (5), Uncorrectable (187), Offline Uncorrectable (198)
+        let reallocated = byID[5]?.rawValue ?? 0
+        let uncorrectable = byID[187]?.rawValue ?? 0
+        let offlineUncorrectable = byID[198]?.rawValue ?? 0
+        let mediaErrors = reallocated + uncorrectable + offlineUncorrectable
+
+        // Host writes/reads (ID 241 / 242)
+        // Standard ATA 241/242 is 512-byte LBAs when large (>100M), or GiB when smaller (e.g. SanDisk ID 249 GiB)
+        let raw241 = byID[241]?.rawValue ?? 0
+        let raw242 = byID[242]?.rawValue ?? 0
+        let tbw: Double
+        let writtenUnits: UInt64
+        if raw241 > 100_000_000 {
+            let bytes = Double(raw241) * 512.0
+            tbw = bytes / 1_000_000_000_000.0
+            writtenUnits = UInt64(bytes / dataUnitBytes)
+        } else if let raw249 = byID[249]?.rawValue, raw249 > 0 {
+            // SanDisk Total_Writes_GiB
+            let bytes = Double(raw249) * 1_073_741_824.0
+            tbw = bytes / 1_000_000_000_000.0
+            writtenUnits = UInt64(bytes / dataUnitBytes)
+        } else if raw241 > 0 {
+            // 32MiB units (common on some SATA controllers)
+            let bytes = Double(raw241) * 33_554_432.0
+            tbw = bytes / 1_000_000_000_000.0
+            writtenUnits = UInt64(bytes / dataUnitBytes)
+        } else {
+            tbw = 0
+            writtenUnits = 0
+        }
+
+        let tbr: Double
+        let readUnits: UInt64
+        if raw242 > 100_000_000 {
+            let bytes = Double(raw242) * 512.0
+            tbr = bytes / 1_000_000_000_000.0
+            readUnits = UInt64(bytes / dataUnitBytes)
+        } else if raw242 > 0 {
+            let bytes = Double(raw242) * 33_554_432.0
+            tbr = bytes / 1_000_000_000_000.0
+            readUnits = UInt64(bytes / dataUnitBytes)
+        } else {
+            tbr = 0
+            readUnits = 0
+        }
+
+        return NVMeSMARTMetrics(
+            availableSpare: spare,
+            availableSpareThreshold: spareThreshold,
+            percentageUsed: percentageUsed,
+            temperatureKelvin: tempK,
+            temperatureCelsius: tempC,
+            temperatureFahrenheit: tempF,
+            dataUnitsWrittenRaw: writtenUnits,
+            dataUnitsReadRaw: readUnits,
+            tbw: tbw,
+            tbr: tbr,
+            hostReadCommands: 0,
+            hostWriteCommands: 0,
+            controllerBusyTimeMinutes: 0,
+            powerCycles: powerCycles,
+            powerOnHours: powerOnHours,
+            unsafeShutdowns: unsafeShutdowns,
+            mediaErrors: mediaErrors,
+            numErrorInfoEntries: 0,
+            dataUnitsWrittenTotal: Double(writtenUnits),
+            dataUnitsReadTotal: Double(readUnits)
         )
     }
 

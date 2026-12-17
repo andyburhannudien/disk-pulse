@@ -13,8 +13,16 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "DiskPulseATASMART",
+            dependencies: [],
+            linkerSettings: [
+                .linkedFramework("IOKit"),
+                .linkedFramework("CoreFoundation")
+            ]
+        ),
+        .target(
             name: "DiskPulseCore",
-            dependencies: []
+            dependencies: ["DiskPulseATASMART"]
         ),
         .executableTarget(
             name: "DiskPulseCLI",

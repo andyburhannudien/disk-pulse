@@ -1,3 +1,14 @@
+# DiskPulse 1.1.2
+
+Released 2026-12-17
+
+## What's New
+
+- **Native SATA S.M.A.R.T. Telemetry via IOKit `ATASMARTLib`**: DiskPulse now reads the 512-byte ATA S.M.A.R.T. attribute table directly in user space (`IOAHCIBlockStorageDevice` → `IOATASMARTInterface`), without requiring `smartctl` or root privileges.
+- **Full Health Percentage & Metrics for SATA SSDs**: SATA drives (such as SanDisk, SK hynix, Samsung, Crucial, and Intel) now display health percentage, wear level, temperature, power-on hours, power cycles, unsafe shutdowns, media errors, and TBW/TBR alongside NVMe drives.
+
+---
+
 # DiskPulse 1.1.1
 
 Released 2026-12-17

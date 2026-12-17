@@ -156,6 +156,34 @@ private func testDiskReportIdentity() {
     checkEqual(unsupported.effectiveGrade, nil, "Unsupported SDXC effectiveGrade")
 }
 
+private func testATASMARTParsing() {
+    let attrs: [DiskPulseScanner.ATAAttribute] = [
+        .init(id: 5, currentValue: 100, worstValue: 100, rawValue: 0),
+        .init(id: 9, currentValue: 93, worstValue: 93, rawValue: 6338),
+        .init(id: 12, currentValue: 100, worstValue: 100, rawValue: 8951),
+        .init(id: 169, currentValue: 95, worstValue: 95, rawValue: 78),
+        .init(id: 174, currentValue: 100, worstValue: 100, rawValue: 3221),
+        .init(id: 194, currentValue: 39, worstValue: 19, rawValue: 0x1300420027),
+        .init(id: 241, currentValue: 100, worstValue: 100, rawValue: 38_300_438_654),
+        .init(id: 242, currentValue: 100, worstValue: 100, rawValue: 34_686_273_217)
+    ]
+
+    guard let metrics = DiskPulseScanner.metrics(fromATAAttributes: attrs) else {
+        check(false, "expected ATA SMART metrics")
+        return
+    }
+
+    checkEqual(metrics.healthPercentage, 95, "ATA healthPercentage")
+    checkEqual(metrics.percentageUsed, 5, "ATA percentageUsed")
+    checkClose(metrics.temperatureCelsius, 39.0, 0.1, "ATA temperatureCelsius")
+    checkEqual(metrics.powerOnHours, 6338, "ATA powerOnHours")
+    checkEqual(metrics.powerCycles, 8951, "ATA powerCycles")
+    checkEqual(metrics.unsafeShutdowns, 3221, "ATA unsafeShutdowns")
+    checkClose(metrics.tbw, 19.6098, 0.01, "ATA tbw")
+    checkClose(metrics.tbr, 17.7593, 0.01, "ATA tbr")
+    checkEqual(metrics.healthGrade, .excellent, "ATA healthGrade")
+}
+
 testKnownValues()
 testHighWordContributesToTotal()
 testNegativeLowWordDoesNotTrap()
@@ -163,6 +191,7 @@ testMissingKeysUseSafeDefaults()
 testUnrelatedDictionaryReturnsNil()
 testHealthGrades()
 testDiskReportIdentity()
+testATASMARTParsing()
 
 if failures == 0 {
     print("PASS: \(checks) checks")
