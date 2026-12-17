@@ -213,7 +213,7 @@ struct PopoverView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            Button { store.refresh() } label: {
+            Button { store.refresh(force: true) } label: {
                 if store.isScanning {
                     ProgressView().controlSize(.small)
                 } else {

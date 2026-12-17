@@ -46,7 +46,7 @@ struct DashboardView: View {
                 ProgressView().controlSize(.small)
             }
 
-            Button { store.refresh() } label: {
+            Button { store.refresh(force: true) } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
 

@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         )
 
         env.store.startAutoRefresh()
-        env.store.refresh()
+        env.store.refresh(force: false)
 
         if CommandLine.arguments.contains("--dashboard") {
             showDashboard()
@@ -286,7 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     // MARK: - Actions
 
     @objc private func refreshAction() {
-        env.store.refresh()
+        env.store.refresh(force: true)
     }
 
     @objc private func openDashboardAction() {

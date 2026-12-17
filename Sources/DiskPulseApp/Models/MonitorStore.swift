@@ -17,8 +17,10 @@ final class MonitorStore: ObservableObject {
     var onUpdate: (() -> Void)?
 
     private let historyStore: HistoryStore
+    private let scanCacheStore = ScanCacheStore()
     private let notifications: NotificationService
     private let scanQueue = DispatchQueue(label: "dev.diskpulse.scan", qos: .utility)
+    private let minimumManualRefreshInterval: TimeInterval = 5
     private var timer: Timer?
     private var previousReports: [String: DiskReport] = [:]
 
@@ -28,6 +30,15 @@ final class MonitorStore: ObservableObject {
         self.notifications = notifications
         self.history = historyStore.samples
         self.selectedDiskID = settings.preferredDiskID
+
+        if let cached = scanCacheStore.loadLatest(), !cached.reports.isEmpty {
+            self.reports = cached.reports
+            self.lastUpdated = cached.timestamp
+            self.previousReports = Dictionary(cached.reports.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            if self.selectedDiskID == nil {
+                self.selectedDiskID = self.primaryReport?.id
+            }
+        }
     }
 
     var primaryReport: DiskReport? {
@@ -47,8 +58,16 @@ final class MonitorStore: ObservableObject {
         return primaryReport
     }
 
-    func refresh() {
+    func refresh(force: Bool = false) {
         guard !isScanning else { return }
+
+        if let last = lastUpdated {
+            let elapsed = Date().timeIntervalSince(last)
+            let minAge = force ? minimumManualRefreshInterval : max(15, settings.refreshInterval * 0.8)
+            if !reports.isEmpty && elapsed < minAge {
+                return
+            }
+        }
 
         isScanning = true
         lastError = nil
@@ -102,6 +121,7 @@ final class MonitorStore: ObservableObject {
         reports = scanned
         lastUpdated = now
         lastError = nil
+        scanCacheStore.save(scanned, at: now)
 
         historyStore.persistenceEnabled = settings.keepHistory
         for report in scanned where report.nvmeMetrics != nil {
