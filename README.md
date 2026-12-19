@@ -592,6 +592,8 @@ shasum -a 256 -c DiskPulse-1.1.0-macos-x86_64.dmg.sha256
 |---|---|
 | Preferences | `~/Library/Preferences/dev.diskpulse.app.plist` |
 | History | `~/Library/Application Support/DiskPulse/history.json` |
+| Latest scan cache | `~/Library/Application Support/DiskPulse/last-scan.json` |
+| Scan log (512 KB cap) | `~/Library/Application Support/DiskPulse/scan.log` |
 | Login item | `~/Library/LaunchAgents/dev.diskpulse.app.plist` |
 
 History stores at most one sample per minute, retains 24 hours, and caps each disk at 1,440 samples.
@@ -615,7 +617,8 @@ History stores at most one sample per minute, retains 24 hours, and caps each di
 ## Limitations
 
 - **Not sandboxed.** The scanner invokes `diskutil`, which is incompatible with the Mac App Store sandbox. App Store distribution would require a direct IOKit implementation.
-- **NVMe-focused.** SATA drives and some USB enclosures may not expose the SMART keys required for detailed metrics.
+- **SATA & external limitations.** Internal SATA SSDs are read natively through IOKit `ATASMARTLib` (with optional `smartctl` fallback), while card readers and some USB enclosures do not expose S.M.A.R.T. data at all.
+- **BSD disk naming across reboots.** macOS may reassign `disk0`/`disk1`/`disk2` after a reboot; `history.json` is currently keyed by `deviceIdentifier`.
 - **History requires a running app.** There is no privileged background daemon collecting samples while DiskPulse is closed.
 - **Composite temperature only.** The reported value is the NVMe composite sensor; vendors may expose additional sensors differently.
 - **Path-based login item.** The LaunchAgent stores the app path, so moving the bundle requires toggling the setting again.

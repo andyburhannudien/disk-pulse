@@ -1,11 +1,23 @@
 # DiskPulse 1.1.2
 
-Released 2026-12-17
+Released 2026-12-19
 
 ## What's New
 
 - **Native SATA S.M.A.R.T. Telemetry via IOKit `ATASMARTLib`**: DiskPulse now reads the 512-byte ATA S.M.A.R.T. attribute table directly in user space (`IOAHCIBlockStorageDevice` → `IOATASMARTInterface`), without requiring `smartctl` or root privileges.
 - **Full Health Percentage & Metrics for SATA SSDs**: SATA drives (such as SanDisk, SK hynix, Samsung, Crucial, and Intel) now display health percentage, wear level, temperature, power-on hours, power cycles, unsafe shutdowns, media errors, and TBW/TBR alongside NVMe drives.
+- **Persistent Scan Cache & Log**: Added `ScanCacheStore` to save the latest scan snapshot (`~/Library/Application Support/DiskPulse/last-scan.json`) and append rotating scan summaries (`scan.log`, capped at 512 KB), preventing redundant hardware polling and displaying cached metrics immediately on launch.
+
+## Bug Fixes
+
+- **Fixed SATA S.M.A.R.T. disappearing after the first scan (`kIOReturnNoResources` / `0xe00002be`)**: Replaced `(*plugIn)->Release(plugIn)` with `IODestroyPlugInInterface(plugIn)` in `DiskPulseATASMART.c` (with a 50 ms retry) so `IOATASMARTUserClient` resources are properly released between refreshes instead of leaking after the first scan.
+- **Prevented premature driver state changes**: `SMARTReadData` is now called directly before falling back to `SMARTEnableDisableOperations(true)`, and ATA S.M.A.R.T. reads continue even if `diskutil` reports `Not Supported`, updating `smartStatus` from the live IOKit result.
+- **Resilient refresh handling**: `MonitorStore` preserves the last known S.M.A.R.T. metrics on transient read failures (matching by `deviceIdentifier`, or by `mediaName` and `totalSizeBytes` if BSD names shift).
+
+## Known Issues
+
+- BSD disk identifiers (`disk0`, `disk1`, `disk2`) can swap across reboots; `history.json` is still keyed by `deviceIdentifier`.
+- When upgrading from an earlier 1.1.2 build, replace `/Applications/DiskPulse.app` (used by the LaunchAgent) with the latest `dist/DiskPulse.app` so login launches pick up the `IODestroyPlugInInterface` fix.
 
 ---
 
